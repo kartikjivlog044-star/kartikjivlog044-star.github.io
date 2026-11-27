@@ -1,0 +1,54 @@
+name: Build Final Fight APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip & Force New App Logo
+        run: |
+          unzip -q *.zip -d extracted
+          LOGO_FILE=$(find . -maxdepth 1 \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \) | head -n 1)
+          echo "Found logo: $LOGO_FILE"
+          cd extracted
+          SUBDIR=$(find . -maxdepth 3 -name "settings.gradle*" -printf "%h\n" | head -n 1)
+          if [ "$SUBDIR" != "." ] && [ -n "$SUBDIR" ]; then
+            mv "$SUBDIR"/* .
+            mv "$SUBDIR"/.[!.]* . 2>/dev/null || true
+          fi
+          if [ -n "../$LOGO_FILE" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+            rm -rf app/src/main/res/mipmap-anydpi*
+            for dir in app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                rm -f "$dir"/ic_launcher*
+                convert "../$LOGO_FILE" -resize 512x512! "$dir/ic_launcher.png"
+                convert "../$LOGO_FILE" -resize 512x512! "$dir/ic_launcher_round.png"
+              fi
+            done
+          fi
+          sed -i -E 's/(compileSdk(Version)?[[:space:]]*=*[[:space:]]*)35/\136/g' app/build.gradle*
+          sed -i 's/inapp-sdk:5.+/inapp-sdk:5.1.0/g' app/build.gradle*
+          echo "android.suppressUnsupportedCompileSdk=36" >> gradle.properties
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build & Sign Release APK
+        working-directory: extracted
+        run: |
+          gradle assembleRelease
+          keytool -genkey -v -keystore release.jks -alias ffesport -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=FinalFightHub, OU=Gaming, O=FFEsport, L=Nagpur, ST=MH, C=IN"
+          UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | tail -n 1)/apksigner sign --ks release.jks --ks-pass pass:123456 --key-pass pass:123456 --out app-release-signed.apk "$UNSIGNED_APK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinalFight-NEW-LOGO-APK
+          path: extracted/app-release-signed.apk
+          
